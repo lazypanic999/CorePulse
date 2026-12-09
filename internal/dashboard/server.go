@@ -15,6 +15,7 @@ import (
 
 	"github.com/lazypanic999/CorePulse/internal/collection"
 	"github.com/lazypanic999/CorePulse/internal/corepulse"
+	"github.com/lazypanic999/CorePulse/internal/live"
 	"github.com/lazypanic999/CorePulse/internal/neural"
 	"github.com/lazypanic999/CorePulse/internal/runrecord"
 	"github.com/lazypanic999/CorePulse/internal/telemetry"
@@ -30,6 +31,8 @@ type Server struct {
 	Telemetry      *telemetry.Store
 	EvaluationPath string
 	Neural         *neural.Manager
+	Live           *live.Engine
+	keepAlive      time.Duration
 
 	// The protocol view reads four pod logs; several tabs polling every
 	// 30 s share one read per protocolCacheTTL.
@@ -57,7 +60,17 @@ func NewWithSession(client corepulse.Client, runsDir string, store *telemetry.St
 }
 
 func NewWithNeural(client corepulse.Client, runsDir string, store *telemetry.Store, evaluationPath, sessionID string, manager *neural.Manager) http.Handler {
-	s := &Server{Client: client, RunsDir: runsDir, Telemetry: store, EvaluationPath: evaluationPath, SessionID: sessionID, Neural: manager}
+	return NewWithLive(client, runsDir, store, evaluationPath, sessionID, manager, nil)
+}
+
+// NewWithLive adds an optional live prediction engine. A nil engine keeps the
+// prediction panel in its explained, disabled state.
+func NewWithLive(client corepulse.Client, runsDir string, store *telemetry.Store, evaluationPath, sessionID string, manager *neural.Manager, engine *live.Engine) http.Handler {
+	return (&Server{Client: client, RunsDir: runsDir, Telemetry: store, EvaluationPath: evaluationPath, SessionID: sessionID, Neural: manager, Live: engine}).Handler()
+}
+
+// Handler builds the routes for a configured Server.
+func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/overview", s.overview)
 	mux.HandleFunc("GET /api/plan", s.plan)
@@ -69,6 +82,8 @@ func NewWithNeural(client corepulse.Client, runsDir string, store *telemetry.Sto
 	mux.HandleFunc("GET /api/neural", s.neuralStatus)
 	mux.HandleFunc("POST /api/neural/start", s.neuralStart)
 	mux.HandleFunc("POST /api/neural/predict", s.neuralPredict)
+	mux.HandleFunc("GET /api/live", s.livePredictions)
+	mux.HandleFunc("GET /api/live/stream", s.liveStream)
 	mux.HandleFunc("GET /api/collection", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, struct {
 			collection.OwnershipState

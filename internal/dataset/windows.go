@@ -184,10 +184,92 @@ func BuildWindows(rawPath, runsDir, outputPath string, options WindowOptions) (W
 }
 
 func sampleValues(sample telemetry.Sample, run Run) []string {
+	return append(resourceValues(sample), run.evidence.fields(run, sample.Timestamp)[1:]...)
+}
+
+// resourceSignalCount is the leading part of WindowSignals that comes from one
+// telemetry sample alone, without run records, probes or protocol events.
+const resourceSignalCount = 7
+
+func resourceValues(sample telemetry.Sample) []string {
 	amfCPU, amfMem := componentFields(sample.Pods, "open5gs-amf")
 	upfCPU, upfMem := componentFields(sample.Pods, "open5gs-upf")
-	values := []string{strconv.Itoa(sample.PodCount), number(sample.CPUMilli), strconv.FormatInt(sample.MemoryBytes, 10), amfCPU, amfMem, upfCPU, upfMem}
-	return append(values, run.evidence.fields(run, sample.Timestamp)[1:]...)
+	return []string{strconv.Itoa(sample.PodCount), number(sample.CPUMilli), strconv.FormatInt(sample.MemoryBytes, 10), amfCPU, amfMem, upfCPU, upfMem}
+}
+
+// aggregate turns one signal column of a window into mean, max, delta and
+// missing-ratio cells. Empty cells mean not observed, never zero.
+func aggregate(signal string, column []string) ([]string, error) {
+	values := []float64{}
+	for _, cell := range column {
+		if cell != "" {
+			value, _ := strconv.ParseFloat(cell, 64)
+			values = append(values, value)
+		}
+	}
+	missing := number(1 - float64(len(values))/float64(len(column)))
+	if len(values) == 0 {
+		return []string{"", "", "", missing}, nil
+	}
+	mean, max := 0.0, values[0]
+	for _, v := range values {
+		mean += v / float64(len(values))
+		if v > max {
+			max = v
+		}
+	}
+	if math.IsInf(mean, 0) || math.IsNaN(mean) {
+		return nil, fmt.Errorf("window aggregate overflow for %s", signal)
+	}
+	delta := ""
+	if len(values) >= 2 {
+		delta = number(values[len(values)-1] - values[0])
+	}
+	return []string{number(mean), number(max), delta, missing}, nil
+}
+
+// ResourceFeatures computes the resource-only window features for samples
+// with exactly the arithmetic used by BuildWindows. Keys are signal_stat
+// names; a nil value means not observed. Samples are ordered by timestamp
+// first; the input slice is not changed.
+func ResourceFeatures(samples []telemetry.Sample) (map[string]*float64, error) {
+	if len(samples) == 0 {
+		return nil, fmt.Errorf("a feature window needs at least one sample")
+	}
+	ordered := append([]telemetry.Sample(nil), samples...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Timestamp.Before(ordered[j].Timestamp) })
+	columns := make([][]string, resourceSignalCount)
+	for _, sample := range ordered {
+		for i, value := range resourceValues(sample) {
+			if value != "" {
+				x, err := strconv.ParseFloat(value, 64)
+				if err != nil || math.IsNaN(x) || math.IsInf(x, 0) || x < 0 {
+					return nil, fmt.Errorf("invalid %s at %s", WindowSignals[i], sample.Timestamp.Format(time.RFC3339Nano))
+				}
+			}
+			columns[i] = append(columns[i], value)
+		}
+	}
+	features := map[string]*float64{}
+	for i, column := range columns {
+		cells, err := aggregate(WindowSignals[i], column)
+		if err != nil {
+			return nil, err
+		}
+		for j, stat := range []string{"mean", "max", "delta", "missing_ratio"} {
+			name := WindowSignals[i] + "_" + stat
+			if cells[j] == "" {
+				features[name] = nil
+				continue
+			}
+			x, err := strconv.ParseFloat(cells[j], 64)
+			if err != nil {
+				return nil, err
+			}
+			features[name] = &x
+		}
+	}
+	return features, nil
 }
 
 func windowHeader() []string {
@@ -213,34 +295,16 @@ func (b *windowBucket) row(includeSession bool) ([]string, error) {
 	if includeSession {
 		row = append(row, b.run.SessionID)
 	}
-	for i := range WindowSignals {
-		values := []float64{}
-		for _, s := range b.samples {
-			if s.values[i] != "" {
-				value, _ := strconv.ParseFloat(s.values[i], 64)
-				values = append(values, value)
-			}
+	for i, signal := range WindowSignals {
+		column := make([]string, len(b.samples))
+		for j, s := range b.samples {
+			column[j] = s.values[i]
 		}
-		missing := number(1 - float64(len(values))/float64(len(b.samples)))
-		if len(values) == 0 {
-			row = append(row, "", "", "", missing)
-			continue
+		cells, err := aggregate(signal, column)
+		if err != nil {
+			return nil, err
 		}
-		mean, max := 0.0, values[0]
-		for _, v := range values {
-			mean += v / float64(len(values))
-			if v > max {
-				max = v
-			}
-		}
-		if math.IsInf(mean, 0) || math.IsNaN(mean) {
-			return nil, fmt.Errorf("window aggregate overflow for %s", WindowSignals[i])
-		}
-		delta := ""
-		if len(values) >= 2 {
-			delta = number(values[len(values)-1] - values[0])
-		}
-		row = append(row, number(mean), number(max), delta, missing)
+		row = append(row, cells...)
 	}
 	return row, nil
 }

@@ -272,6 +272,31 @@ td.id-cell { color: var(--graphite); font: 0.9rem var(--din); }
 .neural-prediction p { margin: 0.5rem 0 0; }
 #neural-progress { display: block; margin: 1rem 0; width: 100%; accent-color: var(--signal); }
 #neural-progress[hidden] { display: none; }
+/* Live prediction --------------------------------------------------------- */
+.live-synthetic { padding: 0.6rem 0.8rem; margin-bottom: 0.75rem; border-left: 3px solid var(--warn); background: #fff6e8; border-radius: var(--radius); }
+.live-latest { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin: 1rem 0; padding: 1rem; border: 1px solid var(--rule); border-left: 4px solid var(--unknown); border-radius: var(--radius); background: var(--paper); }
+.live-latest[data-verdict="good"] { border-left-color: var(--ok); }
+.live-latest[data-verdict="bad"] { border-left-color: var(--fault); }
+.live-latest > div { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.live-latest strong { font: 600 1.35rem/1.2 var(--din); }
+.live-latest #live-verdict { font: 600 1.1rem/1.6 var(--din); }
+.live-label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--graphite); }
+.live-strip-wrap { margin: 0.75rem 0; }
+.live-strip { display: flex; gap: 3px; min-height: 1.6rem; align-items: stretch; }
+.live-strip .live-mark { flex: 0 0 auto; width: clamp(8px, 2.2%, 18px); height: 1.6rem; }
+.live-mark { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 2px; background: var(--unknown); vertical-align: -0.1em; box-sizing: border-box; }
+.live-mark[data-class="0"] { background: var(--ok); }
+.live-mark[data-class="1"] { background: var(--fault); }
+.live-mark[data-class="2"] { background: #6b3fa0; }
+.live-mark[data-class="3"] { background: var(--signal); }
+.live-strip .live-mark[data-verdict="bad"] { outline: 2px solid var(--ink); outline-offset: 1px; }
+.live-strip .live-mark[data-verdict="unlabeled"] { opacity: 0.45; }
+.live-legend { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 0.4rem; }
+#live-summary { margin-bottom: 0.75rem; max-width: 75ch; }
+@media (max-width: 720px) {
+  .live-latest { grid-template-columns: 1fr; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .toast { transition: none; }
 }
