@@ -235,3 +235,30 @@ func Build(telemetryPath, runsDir, outputPath string) (Summary, error) {
 	}
 	return summary, nil
 }
+
+// RunInterval is the labeled time span of one clean run, for replaying saved
+// telemetry against known truth. Scenario uses the window CSV class names.
+type RunInterval struct {
+	ID       string    `json:"run_id"`
+	Scenario string    `json:"scenario"`
+	Started  time.Time `json:"started_at"`
+	Ended    time.Time `json:"ended_at"`
+}
+
+// LoadRunIntervals reads clean run records from dir. A missing directory
+// yields no intervals.
+func LoadRunIntervals(dir string) ([]RunInterval, error) {
+	runs, err := loadRuns(dir)
+	if err != nil {
+		return nil, err
+	}
+	intervals := make([]RunInterval, 0, len(runs))
+	for _, run := range runs {
+		class, err := scenario(run.Fault, run.Target)
+		if err != nil {
+			return nil, err
+		}
+		intervals = append(intervals, RunInterval{ID: run.ID, Scenario: class, Started: run.Started, Ended: run.Ended})
+	}
+	return intervals, nil
+}

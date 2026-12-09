@@ -13,7 +13,7 @@ CorePulse breaks a small 5G core on purpose and records what happens. It runs ag
 
 ![CorePulse service path view: AMF, SMF, UE, gNB and UPF all ready, and 2 of 2 pings reaching the UPF](assets/dashboard-verified-lab.jpg)
 
-> **Status:** early development. The CLI and dashboard work against the live lab: guarded pod-crash experiments, packet checks, resource metrics, timestamped protocol-log observations, and a curated dataset. Offline CPU MLP/autoencoder experiments, grouped validation and pure-Go neural inference now have synthetic fixture coverage. Real-network neural performance, continuous protocol KPIs and live model predictions remain unvalidated or future work.
+> **Status:** early development. The CLI and dashboard work against the live lab: guarded pod-crash experiments, packet checks, resource metrics, timestamped protocol-log observations, and a curated dataset. Offline CPU MLP/autoencoder experiments, grouped validation and pure-Go neural inference now have synthetic fixture coverage. The dashboard can now run an exported model on live resource telemetry and show each prediction next to the known label. Real-network neural performance and continuous protocol KPIs remain unvalidated or future work.
 
 ## Why this exists
 
@@ -136,10 +136,31 @@ held-out predictions remain visible, including mistakes and abstentions.
 These toy scores do not measure real-network detection quality.
 
 The Go/PyTorch fixture comparisons use an absolute tolerance of `1e-5`. Go
-inference needs neither Python nor cgo; models are not connected to the live
-controller. Follow the [synthetic smoke commands](ml/README.md#reproduce-the-synthetic-experiment)
+inference needs neither Python nor cgo, and models never control the lab. Follow the [synthetic smoke commands](ml/README.md#reproduce-the-synthetic-experiment)
 or read the [session report](docs/progress/2026-11-11-neural-session.md) for
 validation evidence and remaining checks.
+
+## Live predictions
+
+```bash
+./corepulse serve --model reports/neural-ui/<job>/models/<model>.json
+```
+
+With `--model`, the dashboard runs that exported artifact on the trailing
+30-second window of resource telemetry and streams each prediction to a
+**Live prediction** panel. A known label appears only while a CorePulse run
+(`baseline` or `pod-crash`) owns the lab for the whole window, so every match
+and every miss is on screen. Unlabeled windows are never scored. Features come
+from the same function that builds the training CSV, and every prediction is
+appended to `data/predictions.jsonl` with its inputs and the model hash.
+`corepulse run-predictions` later groups that log under the run records it
+belongs to, without changing them.
+
+`corepulse predict --model <model>.json --telemetry <file> --runs-dir <dir>`
+replays saved telemetry through the same path without a cluster. A synthetic
+model is labelled as such everywhere: it shows the pipeline working, not
+detection quality. See [live predictions](docs/live-predictions.md) for the
+window, label and transport rules.
 
 ## Downloads
 
@@ -160,7 +181,7 @@ The full plan with status per milestone is in [docs/ROADMAP.md](docs/ROADMAP.md)
 | 4. Dashboard | Live predictions next to known labels | A full demo works end to end, wrong predictions included |
 | 5. Polish | One-command setup and a demo recording | Works on a clean machine |
 
-Discovery is done. The injector has one fault type so far, the dataset has verified starting conditions and whole-run splits, and the first offline baselines can be evaluated reproducibly. The dashboard displays saved evaluation snapshots, including mistakes; serving live model predictions remains future work.
+Discovery is done. The injector has one fault type so far, the dataset has verified starting conditions and whole-run splits, and the first offline baselines can be evaluated reproducibly. The dashboard displays saved evaluation snapshots, including mistakes, and can stream [live predictions](docs/live-predictions.md) from an exported model next to the known label. No model trained on real lab runs has been validated live yet.
 
 ## Ground rules
 

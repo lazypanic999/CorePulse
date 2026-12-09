@@ -19,6 +19,7 @@ import (
 	"github.com/lazypanic999/CorePulse/internal/dashboard"
 	"github.com/lazypanic999/CorePulse/internal/dataset"
 	"github.com/lazypanic999/CorePulse/internal/evaluation"
+	"github.com/lazypanic999/CorePulse/internal/live"
 	"github.com/lazypanic999/CorePulse/internal/neural"
 	"github.com/lazypanic999/CorePulse/internal/runrecord"
 	"github.com/lazypanic999/CorePulse/internal/telemetry"
@@ -46,7 +47,7 @@ func saveJSON(path string, value any) error {
 
 func run(args []string) (int, error) {
 	if len(args) == 0 {
-		return 1, errors.New("usage: corepulse <version|discover|doctor|hold|signals|verify-service|pod-crash|baseline|dataset|windows|sequences|source-frames|split|evaluate|serve> [options]")
+		return 1, errors.New("usage: corepulse <version|discover|doctor|hold|signals|verify-service|pod-crash|baseline|dataset|windows|sequences|source-frames|split|evaluate|serve|predict|run-predictions> [options]")
 	}
 	client := corepulse.Kubectl{}
 	switch args[0] {
@@ -272,6 +273,9 @@ func run(args []string) (int, error) {
 		runsDir := flags.String("runs-dir", "runs", "run record directory")
 		evaluationPath := flags.String("evaluation", filepath.Join("reports", "evaluation.json"), "saved offline evaluation report to display")
 		mlPython := flags.String("ml-python", "", "absolute locked Python 3.12 executable; enables offline synthetic neural training")
+		modelPath := flags.String("model", "", "exported neural JSON artifact; enables live predictions on resource telemetry")
+		liveWindow := flags.Duration("window", 30*time.Second, "trailing live feature window; use the window the model was trained on")
+		predictionsLog := flags.String("predictions-log", filepath.Join("data", "predictions.jsonl"), "append-only live prediction log")
 		if err := flags.Parse(args[1:]); err != nil {
 			return 1, err
 		}
@@ -305,9 +309,96 @@ func run(args []string) (int, error) {
 			}
 		}
 		fmt.Fprintf(os.Stderr, "CorePulse dashboard: http://%s\n", *addr)
+		var engine *live.Engine
+		if *modelPath != "" {
+			model, sha, err := live.LoadModel(*modelPath)
+			if err != nil {
+				return 1, err
+			}
+			engine, err = live.NewEngine(model, sha, *modelPath, live.Options{Window: *liveWindow, LogPath: *predictionsLog})
+			if err != nil {
+				return 1, err
+			}
+			meta := model.Metadata()
+			fmt.Fprintf(os.Stderr, "Live predictions: %s %s (synthetic=%t, sha256 %s…)\n", meta.Kind, meta.Task, meta.Synthetic, sha[:12])
+		}
 		store := telemetry.NewStore(filepath.Join("data", "telemetry.jsonl"))
 		store.Start(context.Background(), client, 10*time.Second)
-		return 1, http.ListenAndServe(*addr, dashboard.NewWithNeural(client, *runsDir, store, *evaluationPath, *sessionID, manager))
+		if engine != nil {
+			engine.Start(context.Background(), store, 5*time.Second)
+		}
+		return 1, http.ListenAndServe(*addr, dashboard.NewWithLive(client, *runsDir, store, *evaluationPath, *sessionID, manager, engine))
+	case "predict":
+		flags := flag.NewFlagSet("predict", flag.ContinueOnError)
+		flags.SetOutput(os.Stderr)
+		modelPath := flags.String("model", "", "exported neural JSON artifact (required)")
+		raw := flags.String("telemetry", filepath.Join("data", "telemetry.jsonl"), "saved telemetry JSONL to replay")
+		runs := flags.String("runs-dir", "runs", "run records used as truth labels; windows outside one clean run stay unlabeled")
+		window := flags.Duration("window", 30*time.Second, "trailing feature window; use the window the model was trained on")
+		if err := flags.Parse(args[1:]); err != nil {
+			return 1, err
+		}
+		if flags.NArg() != 0 || *modelPath == "" {
+			return 1, errors.New("predict requires --model and no positional arguments")
+		}
+		model, sha, err := live.LoadModel(*modelPath)
+		if err != nil {
+			return 1, err
+		}
+		intervals, err := dataset.LoadRunIntervals(*runs)
+		if err != nil {
+			return 1, err
+		}
+		predictions, err := live.Replay(model, sha, *raw, live.ReplayOptions{Window: *window, Runs: intervals})
+		if err != nil {
+			return 1, err
+		}
+		report := live.Summarize(predictions, model.Metadata(), sha, *window)
+		report.Model.File = filepath.Base(*modelPath)
+		return 0, printJSON(report)
+	case "run-predictions":
+		flags := flag.NewFlagSet("run-predictions", flag.ContinueOnError)
+		flags.SetOutput(os.Stderr)
+		logPath := flags.String("log", filepath.Join("data", "predictions.jsonl"), "live prediction log written by serve --model")
+		runs := flags.String("runs-dir", "runs", "clean run records to attach predictions to; run records are not modified")
+		output := flags.String("output", filepath.Join("reports", "run-predictions.json"), "joined report, keyed by run_id")
+		if err := flags.Parse(args[1:]); err != nil {
+			return 1, err
+		}
+		if flags.NArg() != 0 {
+			return 1, errors.New("unexpected positional arguments")
+		}
+		intervals, err := dataset.LoadRunIntervals(*runs)
+		if err != nil {
+			return 1, err
+		}
+		report, err := live.AttachLog(*logPath, intervals)
+		if err != nil {
+			return 1, err
+		}
+		if err := runrecord.Save(*output, report); err != nil {
+			return 1, err
+		}
+		type runSummary struct {
+			RunID              string `json:"run_id"`
+			Scenario           string `json:"scenario"`
+			ModelID            string `json:"model_sha256"`
+			Predictions        int    `json:"predictions"`
+			Labeled            int    `json:"labeled"`
+			Correct            int    `json:"correct"`
+			OwnershipDisagrees int    `json:"ownership_disagrees"`
+		}
+		summary := struct {
+			Output     string       `json:"output"`
+			Logged     int          `json:"logged"`
+			Attached   int          `json:"attached"`
+			Unattached int          `json:"unattached"`
+			Runs       []runSummary `json:"runs"`
+		}{Output: *output, Logged: report.Logged, Attached: report.Attached, Unattached: report.Unattached, Runs: []runSummary{}}
+		for _, r := range report.Runs {
+			summary.Runs = append(summary.Runs, runSummary{r.RunID, r.Scenario, r.ModelID, r.Predictions, r.Labeled, r.Correct, r.OwnershipDisagrees})
+		}
+		return 0, printJSON(summary)
 	case "evaluate":
 		flags := flag.NewFlagSet("evaluate", flag.ContinueOnError)
 		flags.SetOutput(os.Stderr)
@@ -416,7 +507,7 @@ func run(args []string) (int, error) {
 			return 0, nil
 		})
 	default:
-		return 1, fmt.Errorf("unknown command %q; use version, discover, doctor, hold, signals, verify-service, pod-crash, baseline, dataset, windows, sequences, source-frames, split, evaluate, or serve", args[0])
+		return 1, fmt.Errorf("unknown command %q; use version, discover, doctor, hold, signals, verify-service, pod-crash, baseline, dataset, windows, sequences, source-frames, split, evaluate, serve, or predict", args[0])
 	}
 }
 

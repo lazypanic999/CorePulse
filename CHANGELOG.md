@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Serialize concurrent live prediction updates so a telemetry window is logged and published once. Return independent prediction and snapshot values so callers cannot change stored features, model metadata, predictions or correctness counts.
+
+- Add `corepulse run-predictions`, which joins the live prediction log to clean run records. Windows that lie entirely inside one run are grouped by `run_id` and model hash with labeled/correct counts, a confusion table and the windows themselves; boundary-crossing and out-of-run windows are counted as unattached, and windows whose live owner operation contradicts the run record are counted. Run records are not modified and a malformed log line rejects the whole log.
+
+- Fix a race in the live prediction stream: the dashboard subscribed to engine updates only after sending the first snapshot, so a prediction made in between could be missed until the next one.
+
+- Add live predictions. `corepulse serve --model <artifact.json>` runs an exported neural artifact in pure Go on the trailing 30-second window of resource telemetry and streams each prediction to a new Live prediction panel over Server-Sent Events (`/api/live/stream`, with `/api/live` as a polling fallback). Features come from the new `dataset.ResourceFeatures`, which `corepulse windows` now also uses, and a test checks that live and CSV features match exactly. A known label appears only while a `baseline` or `pod-crash` collection owns the lab for the whole window; other windows stay unlabeled and are never scored, and wrong predictions stay visible. Predictions pause on stale telemetry and are appended to `data/predictions.jsonl` with inputs and the artifact hash. `corepulse predict` replays saved telemetry against run records through the same path. Read-only: nothing here changes the lab.
+
 - Add a read-only `source-frames` CLI diagnostic for Metrics API source metadata in raw telemetry. Per pod name it reports known and unknown captures, unique versus repeated source frames, equal-value and conflicting frames, capture-to-source age, future and regressing source timestamps, windows and name reappearances. Legacy rows stay unknown, malformed input is rejected whole, and an earlier report survives a failed run. Labels, CSVs and splits are unchanged.
 
 - Resolve the exact Pod -> ReplicaSet -> Deployment controller chain by UID before a pod-crash deletion. A shared name prefix, matching labels, a missing or duplicated controller flag, a stale owner UID, or a ReplicaSet in another namespace refuses before any delete. The delete is sent as `kubectl delete --raw` with a DeleteOptions UID precondition, and recovery requires a replacement with a new UID under the same Deployment UID. Run records add `pod_deleted_uid`, `replica_set`, `replica_set_uid`, `deployment_uid` and `replacement_pod_uid`. Read-only checks keep their existing selection.

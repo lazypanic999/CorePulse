@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
   <script src="/neural.js" defer></script>
+  <script src="/live.js" defer></script>
 </head>
 <body>
   <header class="masthead">
@@ -125,6 +126,36 @@
         </div>
       </section>
     </div>
+
+    <section class="panel runs live" id="live" aria-labelledby="live-heading" data-state="disabled">
+      <h2 id="live-heading">Live prediction <span class="count" id="live-transport"></span></h2>
+      <p class="panel-lede">A neural model reads the trailing window of resource telemetry and names the scenario it sees. A known label appears only while a CorePulse run owns the lab for the whole window, and wrong predictions stay on screen.</p>
+      <div class="empty" id="live-empty">
+        <strong>No model loaded</strong>
+        <p id="live-empty-message">Start the dashboard with <code>--model</code> pointing to an exported neural JSON artifact.</p>
+        <p><code>corepulse serve --model reports/neural-ui/&lt;job&gt;/models/&lt;name&gt;.json</code></p>
+      </div>
+      <div id="live-active" hidden>
+        <p class="live-synthetic" id="live-synthetic" hidden><strong>Synthetic model.</strong> It was trained on invented data, so its output shows the pipeline working, not how well it detects lab faults.</p>
+        <p class="chart-foot" id="live-model"></p>
+        <div class="live-latest" id="live-latest" hidden>
+          <div><span class="live-label">Model says</span><strong id="live-predicted"></strong><span class="chart-foot" id="live-score"></span></div>
+          <div><span class="live-label">Known label</span><strong id="live-truth"></strong><span class="chart-foot" id="live-truth-source"></span></div>
+          <div><span class="live-label">Result</span><span id="live-verdict"></span><span class="chart-foot" id="live-window"></span></div>
+        </div>
+        <p class="chart-foot" id="live-state" aria-live="polite"></p>
+        <div class="live-strip-wrap">
+          <div class="live-strip" id="live-strip" role="img" aria-label="Recent predictions, oldest first; outlined marks were wrong"></div>
+          <div class="live-legend chart-foot" id="live-legend"></div>
+        </div>
+        <p class="chart-foot" id="live-summary"></p>
+        <div class="table-wrap" id="live-table" hidden>
+          <table aria-label="Recent live predictions"><thead><tr><th scope="col">Window end</th><th scope="col">Prediction</th><th scope="col">Score</th><th scope="col">Known label</th><th scope="col">Result</th></tr></thead><tbody id="live-body"></tbody></table>
+        </div>
+        <p class="chart-foot" id="live-log"></p>
+        <p class="chart-foot">Scores are softmax outputs or reconstruction errors, not calibrated probabilities. Inputs are Kubernetes CPU, memory and pod counts only; packet checks and protocol events are never model inputs.</p>
+      </div>
+    </section>
 
     <section class="panel runs" id="runs" aria-labelledby="runs-heading">
       <h2 id="runs-heading">Runs <span class="count" id="runs-count"></span></h2>
