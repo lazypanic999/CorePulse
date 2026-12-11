@@ -36,7 +36,9 @@ type WindowSummary struct {
 	DurationSeconds    float64        `json:"duration_seconds"`
 	RequireProtocol    bool           `json:"require_protocol"`
 	ClassWindows       map[string]int `json:"class_windows"`
-	Output             string         `json:"output"`
+	// ExcludedScenarioRuns counts clean runs of recorded-only scenarios.
+	ExcludedScenarioRuns map[string]int `json:"excluded_scenario_runs,omitempty"`
+	Output               string         `json:"output"`
 }
 
 type windowSample struct {
@@ -75,8 +77,14 @@ func BuildWindows(rawPath, runsDir, outputPath string, options WindowOptions) (W
 			summary.ExcludedLegacyRuns++
 			continue
 		}
-		if _, err := scenario(run.Fault, run.Target); err != nil {
+		if class, modeled, err := knownScenario(run.Fault, run.Target); err != nil {
 			return summary, err
+		} else if !modeled {
+			if summary.ExcludedScenarioRuns == nil {
+				summary.ExcludedScenarioRuns = map[string]int{}
+			}
+			summary.ExcludedScenarioRuns[class]++
+			continue
 		}
 		if eligibleIDs[run.ID] {
 			return summary, fmt.Errorf("duplicate run identity %s", run.ID)
@@ -247,6 +255,28 @@ func (b *windowBucket) row(includeSession bool) ([]string, error) {
 
 func number(x float64) string { return strconv.FormatFloat(x, 'g', -1, 64) }
 
+// RecordedOnlyScenarios are faults CorePulse can run and record but that no
+// model label space includes yet. Run intervals keep them; window and
+// sequence exports leave them out and count them, so existing training and
+// evaluation inputs keep their three supported classes.
+var RecordedOnlyScenarios = []string{"packet_loss:upf"}
+
+// knownScenario accepts every scenario a run record can carry: the model
+// scenarios plus the recorded-only ones.
+func knownScenario(label, target string) (string, bool, error) {
+	if class, err := scenario(label, target); err == nil {
+		return class, true, nil
+	}
+	class := label + ":" + target
+	for _, known := range RecordedOnlyScenarios {
+		if class == known {
+			return class, false, nil
+		}
+	}
+	return "", false, fmt.Errorf("unsupported scenario label=%q target=%q", label, target)
+}
+
+// scenario maps a run to one of the model scenarios.
 func scenario(label, target string) (string, error) {
 	if label == "normal" && target == "" {
 		return "normal", nil

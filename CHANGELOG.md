@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add the `packet-loss` fault: `tc netem` loss on the UPF's `ogstun` egress (downlink user plane; N2/N4 untouched) for 10 s to 10 min, with the `pod-crash` dry-run, ownership, preflight and checkpoint model. It refuses unless the device has only its default root qdisc, verifies the applied qdisc, and always attempts a verified rollback, also after a checkpoint failure, a failed add or `Ctrl+C`/`SIGTERM`. Only CorePulse's own `cf01:` netem is ever deleted; an unverifiable rollback exits 1 with the manual command. Interrupted, failed-injection and replaced-pod runs stay excluded. Not yet validated against the live lab.
+
+- Recognize clean `packet_loss:upf` runs in the curated dataset. Window and sequence model exports count and exclude this new scenario until a separate model-schema update adds its label.
+
 - Add a read-only `source-frames` CLI diagnostic for Metrics API source metadata in raw telemetry. Per pod name it reports known and unknown captures, unique versus repeated source frames, equal-value and conflicting frames, capture-to-source age, future and regressing source timestamps, windows and name reappearances. Legacy rows stay unknown, malformed input is rejected whole, and an earlier report survives a failed run. Labels, CSVs and splits are unchanged.
 
 - Resolve the exact Pod -> ReplicaSet -> Deployment controller chain by UID before a pod-crash deletion. A shared name prefix, matching labels, a missing or duplicated controller flag, a stale owner UID, or a ReplicaSet in another namespace refuses before any delete. The delete is sent as `kubectl delete --raw` with a DeleteOptions UID precondition, and recovery requires a replacement with a new UID under the same Deployment UID. Run records add `pod_deleted_uid`, `replica_set`, `replica_set_uid`, `deployment_uid` and `replacement_pod_uid`. Read-only checks keep their existing selection.
