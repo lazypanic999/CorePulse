@@ -96,7 +96,7 @@ class ContextPinning(unittest.TestCase):
         self.scripts = self.root / 'scripts'
         self.scripts.mkdir()
         source = Path(__file__).resolve().parents[1]
-        for name in ['recover-service.sh', 'repair-populate.sh', 'configure-gnb-n3.sh', 'configure-pfcp.py', 'populate-subscriber.sh', 'gnb-dynamic-ip-patch.json', 'ownership.sh', 'corepulse_ownership.py']:
+        for name in ['recover-service.sh', 'repair-populate.sh', 'configure-gnb-n3.sh', 'configure-pfcp.py', 'populate-subscriber.sh', 'gnb-dynamic-ip-patch.json', 'ownership.sh', 'corepulse_ownership.py', 'configure-rls-headless.py', 'setup-campaign-monitoring.sh']:
             shutil.copy2(source / name, self.scripts / name)
         tools = self.root / 'bin'
         tools.mkdir()
@@ -173,6 +173,26 @@ class ContextPinning(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('baseline', result.stderr)
                 self.assertEqual(state['operations'], [])
+
+    def test_campaign_setup_helpers_refuse_active_owner_and_wrong_context(self):
+        _, release = self.hold_marker('baseline')
+        for name in ['configure-rls-headless.py', 'setup-campaign-monitoring.sh']:
+            self.state.write_text(json.dumps({'context':'open5gs-lab','operations':[],'unsafe':False}))
+            command=[sys.executable if name.endswith('.py') else 'bash',str(self.scripts/name),'--apply']
+            result=subprocess.run(command,cwd=self.root,env=self.env,capture_output=True,text=True,timeout=20)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('baseline',result.stderr)
+            self.assertEqual(json.loads(self.state.read_text())['operations'],[])
+        release.touch()
+        for _ in range(100):
+            if not self.lock.exists(): break
+            time.sleep(.02)
+        for name in ['configure-rls-headless.py', 'setup-campaign-monitoring.sh']:
+            self.state.write_text(json.dumps({'context':'production','operations':[],'unsafe':False}))
+            command=[sys.executable if name.endswith('.py') else 'bash',str(self.scripts/name),'--apply']
+            result=subprocess.run(command,cwd=self.root,env=self.env,capture_output=True,text=True,timeout=20)
+            self.assertNotEqual(result.returncode,0)
+            self.assertEqual(json.loads(self.state.read_text())['operations'],[])
 
     def test_running_helper_blocks_new_collection(self):
         self.state.write_text(json.dumps({'context': 'open5gs-lab', 'operations': [], 'unsafe': False}))

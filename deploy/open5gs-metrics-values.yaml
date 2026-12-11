@@ -1,0 +1,10 @@
+# Overlay for the pinned Gradiant Open5GS 2.3.4 lab release.
+amf:
+  metrics:
+    enabled: true
+smf:
+  metrics:
+    enabled: true
+upf:
+  metrics:
+    enabled: true
