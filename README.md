@@ -98,6 +98,36 @@ After a UPF fault, `bash scripts/recover-service.sh` resets the UE, gNB, SMF, an
 
 Run records go to `runs/` and raw samples to `data/`. Both folders are ignored by Git. The ping check proves the UE reaches the UPF tunnel gateway. It does not prove Internet access.
 
+## Anomaly detection
+
+The [11 December pilot](docs/progress/2026-12-11-phase1-session.md) stopped on
+a failed normal UERANSIM packet-path control. Phase 1 is not accepted yet;
+packet-loss live validation and the full 12-run pilot remain outstanding.
+
+The [Phase-1 campaign pipeline](docs/campaign-dataset.md) measures the actual
+kubelet source cadence before choosing a collector, collects rate features from
+Open5GS and per-component CPU/memory, and preserves six lifecycle/service phases.
+The monitoring stack is isolated from chaos targets. Its outages are missing data,
+never anomaly labels. Canonical archives are CSV plus hash-bound manifests;
+Prometheus is an ephemeral 7-day buffer.
+
+```bash
+python3 scripts/campaign.py --binary /absolute/corepulse \
+  --normal 3 --amf 3 --upf 3 --packet-loss 3 \
+  --session-id pilot-20261211 --output /path/outside/git/pilot
+```
+
+Without `--apply` this prints a duration estimate and does not run a campaign.
+Follow the guide for monitoring setup and the explicit execution command.
+The pilot writes observed cadence, missingness, point counts, duration, resource
+usage evidence and a phase timeline. Paired feature-ablation reports use identical
+held-out runs and exclude probe-derived labels from inputs. The initial fixed
+z-score check verifies the pipeline; it is not a neural-model benchmark.
+
+Neural training remains in `ml/`; deployment continues to use Go inference.
+No HTTP ML sidecar is required. Review the small pilot before selecting any
+larger campaign or making real-network accuracy claims.
+
 ## First offline reference result
 
 The [9 November local cohort](docs/datasets/2026-11-09-local-preview.md) contains 12 verified normal runs, five AMF faults and five UPF faults. With a two-minute capture-time embargo, 31 windows from 12 runs trained the references, 20 windows from seven runs were held out, and nine nearby windows were purged. The scenario classifier beats a majority reference but misses AMF; the resource-only binary method trails a simple packet rule. These are small, single-session exploratory results, not a deployed detector or certified source-time-independent benchmark.

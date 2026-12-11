@@ -214,6 +214,7 @@ func RunPodCrashWithCheckpoint(client Client, target string, observe func(), che
 	for _, step := range steps {
 		if step.phase == "delete_requested" {
 			result["phase"] = "delete_attempted"
+			result["injection_requested_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 			if err := persist(); err != nil {
 				return result, err
 			}
@@ -231,6 +232,11 @@ func RunPodCrashWithCheckpoint(client Client, target string, observe func(), che
 		if err != nil {
 			result["status"], result["error"] = "recovery_unverified", err.Error()
 			return result, nil
+		}
+		if step.phase == "delete_requested" {
+			// This bounds API acceptance; it does not claim the exact instant
+			// the container process stopped executing.
+			result["injected_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 		}
 		result["phase"] = step.phase
 		if err := persist(); err != nil {
