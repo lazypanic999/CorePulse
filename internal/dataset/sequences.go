@@ -22,16 +22,18 @@ type SequenceOptions struct {
 	RequireProtocol bool
 }
 type SequenceSummary struct {
-	SchemaVersion      int     `json:"schema_version"`
-	Steps              int     `json:"steps"`
-	Samples            int     `json:"samples"`
-	EmptySteps         int     `json:"empty_steps"`
-	PartialSteps       int     `json:"partial_steps"`
-	Runs               int     `json:"runs"`
-	ExcludedSamples    int     `json:"excluded_samples"`
-	ExcludedLegacyRuns int     `json:"excluded_legacy_runs"`
-	StepSeconds        float64 `json:"step_seconds"`
-	Output             string  `json:"output"`
+	SchemaVersion      int `json:"schema_version"`
+	Steps              int `json:"steps"`
+	Samples            int `json:"samples"`
+	EmptySteps         int `json:"empty_steps"`
+	PartialSteps       int `json:"partial_steps"`
+	Runs               int `json:"runs"`
+	ExcludedSamples    int `json:"excluded_samples"`
+	ExcludedLegacyRuns int `json:"excluded_legacy_runs"`
+	// ExcludedScenarioRuns counts clean runs of recorded-only scenarios.
+	ExcludedScenarioRuns map[string]int `json:"excluded_scenario_runs,omitempty"`
+	StepSeconds          float64        `json:"step_seconds"`
+	Output               string         `json:"output"`
 }
 
 func sequenceHeader() []string {
@@ -68,8 +70,14 @@ func BuildSequences(rawPath, runsDir, outputPath string, options SequenceOptions
 		if options.RequireProtocol && !r.ProtocolVerified {
 			continue
 		}
-		if _, err := scenario(r.Fault, r.Target); err != nil {
+		if class, modeled, err := knownScenario(r.Fault, r.Target); err != nil {
 			return summary, err
+		} else if !modeled {
+			if summary.ExcludedScenarioRuns == nil {
+				summary.ExcludedScenarioRuns = map[string]int{}
+			}
+			summary.ExcludedScenarioRuns[class]++
+			continue
 		}
 		if ids[r.ID] {
 			return summary, fmt.Errorf("duplicate run identity %s", r.ID)

@@ -69,3 +69,19 @@ func TestDoctorArgumentsAndLockedCollection(t *testing.T) {
 		t.Fatalf("locked doctor did not return diagnostic exit code: %d %v", code, err)
 	}
 }
+
+func TestPacketLossDryRunNeedsNoCluster(t *testing.T) {
+	if code, err := run([]string{"packet-loss", "--target", "upf", "--loss", "10", "--duration", "30s"}); code != 0 || err != nil {
+		t.Fatalf("dry-run: %d %v", code, err)
+	}
+	for _, args := range [][]string{
+		{"packet-loss", "--target", "amf", "--loss", "10"},
+		{"packet-loss", "--target", "upf", "--loss", "0"},
+		{"packet-loss", "--target", "upf", "--loss", "10", "--duration", "1s"},
+		{"packet-loss", "--target", "upf", "--loss", "10", "extra"},
+	} {
+		if code, err := run(args); code != 1 || err == nil {
+			t.Fatalf("%v accepted: %d %v", args, code, err)
+		}
+	}
+}

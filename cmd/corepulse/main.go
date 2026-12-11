@@ -46,7 +46,7 @@ func saveJSON(path string, value any) error {
 
 func run(args []string) (int, error) {
 	if len(args) == 0 {
-		return 1, errors.New("usage: corepulse <version|discover|doctor|hold|signals|verify-service|pod-crash|baseline|dataset|windows|sequences|source-frames|split|evaluate|serve> [options]")
+		return 1, errors.New("usage: corepulse <version|discover|doctor|hold|signals|verify-service|pod-crash|packet-loss|baseline|dataset|windows|sequences|source-frames|split|evaluate|serve> [options]")
 	}
 	client := corepulse.Kubectl{}
 	switch args[0] {
@@ -362,6 +362,74 @@ func run(args []string) (int, error) {
 			}
 		}
 		return 0, printJSON(result)
+	case "packet-loss":
+		flags := flag.NewFlagSet("packet-loss", flag.ContinueOnError)
+		flags.SetOutput(os.Stderr)
+		sessionID := flags.String("session-id", "", "explicit collection session declaration; absent means unknown")
+		target := flags.String("target", "", "upf")
+		loss := flags.Float64("loss", 0, "percent of egress user-plane packets to drop on the UPF tunnel device, (0, 100]")
+		duration := flags.Duration("duration", time.Minute, "how long the loss stays in place (10s to 10m)")
+		apply := flags.Bool("apply", false, "add the netem qdisc in the lab; rollback is always attempted")
+		runsDir := flags.String("runs-dir", "runs", "run record directory")
+		if err := flags.Parse(args[1:]); err != nil {
+			return 1, err
+		}
+		if err := runrecord.ValidateSessionID(*sessionID); err != nil {
+			return 1, err
+		}
+		if flags.NArg() != 0 {
+			return 1, errors.New("unexpected positional arguments")
+		}
+		spec, err := corepulse.ValidatePacketLoss(*target, *loss, *duration)
+		if err != nil {
+			return 1, err
+		}
+		if !*apply {
+			plan, err := corepulse.PlanPacketLoss(spec.Target, spec.LossPercent, spec.Duration)
+			if err != nil {
+				return 1, err
+			}
+			plan["mode"] = "dry-run"
+			if *sessionID != "" {
+				plan["session_id"] = *sessionID
+			}
+			return 0, printJSON(plan)
+		}
+		return collection.WithOwnership("packet-loss:"+spec.Target, func() (int, error) {
+			preProbe, err := corepulse.ProbeService(client)
+			if err != nil {
+				return 1, err
+			}
+			if preProbe.Status != "healthy" {
+				return 1, fmt.Errorf("fault run requires a healthy UE-to-UPF path before injection: %s", preProbe.Detail)
+			}
+			if _, err := corepulse.StableLabPods(client); err != nil {
+				return 1, fmt.Errorf("fault run requires ready essential workloads: %w", err)
+			}
+			// An interrupt ends the hold early; the client is not bound to this
+			// context, so rollback and the record still complete.
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			store := telemetry.NewStore(filepath.Join("data", "telemetry.jsonl"))
+			result, err := collection.RunPacketLossSession(ctx, client, spec, *runsDir, preProbe, func() error { return store.Capture(client) }, *sessionID)
+			if result != nil {
+				result["run_record"] = filepath.Join(*runsDir, fmt.Sprint(result["run_id"])+".json")
+				if printErr := printJSON(result); printErr != nil && err == nil {
+					err = printErr
+				}
+			}
+			if err != nil {
+				return 1, err
+			}
+			if result["status"] == "rollback_unverified" {
+				return 1, fmt.Errorf("packet loss may still be active: %v", result["error"])
+			}
+			recovery, _ := result["service_recovery"].(collection.Recovery)
+			if result["status"] != "recovered" || recovery.Status != "service_recovered" || collection.ControlPlaneLost(result) {
+				return 2, nil
+			}
+			return 0, nil
+		})
 	case "pod-crash":
 		flags := flag.NewFlagSet("pod-crash", flag.ContinueOnError)
 		flags.SetOutput(os.Stderr)

@@ -27,6 +27,8 @@ Discovery reads deployments, pods, services, and Prometheus scrape annotations f
 
 `pod-crash` deletes one AMF or UPF pod. Without `--apply` it only prints the plan. With `--apply` it first requires the exact `open5gs-lab` context, ready workloads, a passing UE-to-UPF ping, and observed N2/PFCP readiness. It then watches the deployment recover and keeps probing the packet path. Two passing probes in a row count as service recovery, and every probe is saved in the [run record](docs/run-record.md).
 
+`packet-loss` drops a set percentage of user-plane packets at the UPF with `tc netem` on its `ogstun` device for 10 s to 10 min. It uses the same dry-run, `--apply`, ownership and preflight model as `pod-crash`. It refuses unless the device carries only its default qdisc, always attempts a verified rollback (also after `Ctrl+C`), and never deletes a qdisc it did not add. It is tested offline but not yet against the live lab. See [packet loss](docs/packet-loss.md).
+
 `baseline` collects normal runs only while the packet check passes and the six essential pods (AMF, SMF, UDR, UPF, gNB, UE) stay ready and unchanged. `dataset` builds a CSV from clean runs only. Setup noise, interrupted runs, and unverified samples are counted and left out.
 
 Use [`corepulse doctor`](docs/doctor.md) for one read-only report of collection prerequisites, including ownership, N2/N4, packets and current-pod metric coverage. It reports blocked or unknown checks without starting a run or resetting the lab.

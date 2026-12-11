@@ -110,3 +110,17 @@ func TestUnobservedPacketCountsCannotQualifyFaultAsClean(t *testing.T) {
 		}
 	}
 }
+
+func TestPacketLossObservationRecordsFaultRemovalNotDeployment(t *testing.T) {
+	r := map[string]any{"fault": "packet_loss", "target": "upf", "status": "recovered", "ended_at": "rollback-time"}
+	err := finishFaultWithWait(labClient{probe: "2 packets transmitted, 2 received"}, r, 1, nil, nil, func(time.Duration) {})
+	if err != nil || r["fault_removed_at"] != "rollback-time" || r["deployment_recovered_at"] != nil || r["quality"] != "clean" {
+		t.Fatalf("packet-loss completion: %v err=%v", r, err)
+	}
+	for _, status := range []string{"interrupted", "injection_failed", "pod_replaced", "rollback_unverified"} {
+		r := map[string]any{"fault": "packet_loss", "status": status}
+		if err := finishFaultWithWait(labClient{probe: "2 packets transmitted, 2 received"}, r, 3, nil, nil, func(time.Duration) {}); err != nil || r["quality"] != "excluded" || r["service_recovery"] != nil {
+			t.Fatalf("%s qualified: %v %v", status, r, err)
+		}
+	}
+}

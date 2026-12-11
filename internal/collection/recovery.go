@@ -1,6 +1,7 @@
 package collection
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -64,6 +65,46 @@ func RunFaultSession(client corepulse.Client, target, runsDir string, preProbe c
 	return result, err
 }
 
+// RunPacketLossSession is RunFaultSession for tc netem packet loss on the
+// UPF user plane. The same caller obligations apply: hold ownership and
+// confirm a healthy probe and ready workloads first. ctx only interrupts the
+// hold; rollback and the final checkpoints still run after cancellation, so
+// client must not be bound to ctx.
+func RunPacketLossSession(ctx context.Context, client corepulse.Client, spec corepulse.PacketLossSpec, runsDir string, preProbe corepulse.ServiceProbe, capture func() error, sessionID string) (map[string]any, error) {
+	if err := runrecord.ValidateSessionID(sessionID); err != nil {
+		return nil, err
+	}
+	if _, err := corepulse.ValidatePacketLoss(spec.Target, spec.LossPercent, spec.Duration); err != nil {
+		return nil, err
+	}
+	preProtocol, err := corepulse.CheckProtocolReadiness(client)
+	if err != nil {
+		return nil, fmt.Errorf("fault preflight: %w", err)
+	}
+	samples := 0
+	checkpoint := func(result map[string]any) error {
+		if sessionID != "" {
+			result["session_id"] = sessionID
+		}
+		result["pre_service_probe"] = preProbe
+		result["pre_protocol_check"] = preProtocol
+		result["quality"] = "excluded"
+		result["observed_samples"] = samples
+		return runrecord.Save(filepath.Join(runsDir, fmt.Sprint(result["run_id"])+".json"), result)
+	}
+	result, err := corepulse.RunPacketLossWithCheckpoint(ctx, client, spec, func() {
+		if capture != nil && capture() == nil {
+			samples++
+		}
+	}, checkpoint)
+	if err != nil {
+		return result, err
+	}
+	path := filepath.Join(runsDir, fmt.Sprint(result["run_id"])+".json")
+	err = finishFault(client, result, samples, capture, func() error { return runrecord.Save(path, result) })
+	return result, err
+}
+
 func finishFault(client corepulse.Client, result map[string]any, samples int, capture func() error, checkpoint func() error) error {
 	return finishFaultWithWait(client, result, samples, capture, checkpoint, time.Sleep)
 }
@@ -80,7 +121,11 @@ func finishFaultWithWait(client corepulse.Client, result map[string]any, samples
 	if result["status"] != "recovered" {
 		return persist()
 	}
-	result["deployment_recovered_at"] = result["ended_at"]
+	if result["fault"] == "packet_loss" {
+		result["fault_removed_at"] = result["ended_at"]
+	} else {
+		result["deployment_recovered_at"] = result["ended_at"]
+	}
 	result["ended_at"] = nil
 	result["phase"] = "service_observation"
 	result["service_recovery"] = Recovery{Status: "service_pending", Probes: []corepulse.ServiceProbe{}}
